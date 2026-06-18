@@ -10,7 +10,6 @@ import { z } from 'zod'
 import { INFINITE_QUERY_LIMIT } from '@/config/infinite-query'
 import { absoluteUrl } from '@/lib/utils'
 import {
-  getUserSubscriptionPlan,
   invalidateUserSubscriptionCache,
   stripe,
 } from '@/lib/stripe'
@@ -71,15 +70,17 @@ export const appRouter = router({
       if (!dbUser)
         throw new TRPCError({ code: 'UNAUTHORIZED' })
 
-      const subscriptionPlan =
-        await getUserSubscriptionPlan()
+      const isSubscribed = Boolean(
+        dbUser.stripePriceId &&
+          dbUser.stripeCurrentPeriodEnd &&
+          dbUser.stripeCurrentPeriodEnd.getTime() +
+            86_400_000 >
+            Date.now()
+      )
 
       invalidateUserSubscriptionCache(userId)
 
-      if (
-        subscriptionPlan.isSubscribed &&
-        dbUser.stripeCustomerId
-      ) {
+      if (isSubscribed && dbUser.stripeCustomerId) {
         const stripeSession =
           await stripe.billingPortal.sessions.create({
             customer: dbUser.stripeCustomerId,

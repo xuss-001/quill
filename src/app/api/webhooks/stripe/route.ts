@@ -28,10 +28,6 @@ async function updateUserSubscriptionFromStripe(
 async function clearUserSubscription(
   subscriptionId: string
 ) {
-  const user = await db.user.findFirst({
-    where: { stripeSubscriptionId: subscriptionId },
-    select: { id: true },
-  })
   const updated = await db.user.update({
     where: {
       stripeSubscriptionId: subscriptionId,
@@ -42,7 +38,7 @@ async function clearUserSubscription(
       stripeCurrentPeriodEnd: null,
     },
   })
-  if (user) invalidateUserSubscriptionCache(user.id)
+  invalidateUserSubscriptionCache(updated.id)
   return updated
 }
 
