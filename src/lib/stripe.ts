@@ -8,6 +8,47 @@ export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY ?? '', {
   typescript: true,
 })
 
+const CACHE_TTL_MS = 5 * 60 * 1000
+type SubscriptionPlanResult = Awaited<
+  ReturnType<typeof getUserSubscriptionPlan>
+>
+interface CacheEntry {
+  data: SubscriptionPlanResult
+  timestamp: number
+}
+const subscriptionCache = new Map<string, CacheEntry>()
+
+export function invalidateUserSubscriptionCache(userId: string) {
+  subscriptionCache.delete(userId)
+}
+
+export function clearAllSubscriptionCache() {
+  subscriptionCache.clear()
+}
+
+function buildFallbackProPlan() {
+  return {
+    name: 'Pro',
+    slug: 'pro',
+    quota: 50,
+    pagesPerPdf: 25,
+    price: {
+      amount: 14,
+      priceIds: { test: '', production: '' },
+    },
+  }
+}
+
+function resolvePlan(
+  isSubscribed: boolean,
+  priceId: string | null | undefined
+) {
+  if (!isSubscribed) return PLANS[0]
+  if (!priceId) return buildFallbackProPlan()
+  const matched = PLANS.find((p) => p.price.priceIds.test === priceId)
+  return matched ?? buildFallbackProPlan()
+}
+
 export async function getUserSubscriptionPlan() {
   const { getUser } = getKindeServerSession()
   const user = getUser()
@@ -21,6 +62,12 @@ export async function getUserSubscriptionPlan() {
     }
   }
 
+  const cached = subscriptionCache.get(user.id)
+  const now = Date.now()
+  if (cached && now - cached.timestamp < CACHE_TTL_MS) {
+    return cached.data
+  }
+
   const dbUser = await db.user.findFirst({
     where: {
       id: user.id,
@@ -28,18 +75,20 @@ export async function getUserSubscriptionPlan() {
   })
 
   if (!dbUser) {
-    return {
+    const result = {
       ...PLANS[0],
       isSubscribed: false,
       isCanceled: false,
       stripeCurrentPeriodEnd: null,
     }
+    subscriptionCache.set(user.id, { data: result, timestamp: now })
+    return result
   }
 
   let isSubscribed = Boolean(
     dbUser.stripePriceId &&
-      dbUser.stripeCurrentPeriodEnd && // 86400000 = 1 day
-      dbUser.stripeCurrentPeriodEnd.getTime() + 86_400_000 > Date.now()
+      dbUser.stripeCurrentPeriodEnd &&
+      dbUser.stripeCurrentPeriodEnd.getTime() + 86_400_000 > now
   )
 
   let isCanceled = false
@@ -61,7 +110,7 @@ export async function getUserSubscriptionPlan() {
       const status = stripePlan.status
       const isStripeActive = status === 'active' || status === 'trialing'
       const isGracePeriodValid =
-        freshPeriodEnd.getTime() + 86_400_000 > Date.now()
+        freshPeriodEnd.getTime() + 86_400_000 > now
       isSubscribed = isStripeActive && isGracePeriodValid
 
       if (
@@ -103,13 +152,9 @@ export async function getUserSubscriptionPlan() {
     }
   }
 
-  const plan = isSubscribed
-    ? PLANS.find(
-        (plan) => plan.price.priceIds.test === latestStripePriceId
-      )
-    : null
+  const plan = resolvePlan(isSubscribed, latestStripePriceId)
 
-  return {
+  const result = {
     ...plan,
     stripeSubscriptionId: dbUser.stripeSubscriptionId,
     stripeCurrentPeriodEnd: latestStripeCurrentPeriodEnd,
@@ -117,4 +162,7 @@ export async function getUserSubscriptionPlan() {
     isSubscribed,
     isCanceled,
   }
+
+  subscriptionCache.set(user.id, { data: result, timestamp: now })
+  return result
 }

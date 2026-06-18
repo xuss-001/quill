@@ -1,12 +1,15 @@
 import { db } from '@/db'
-import { stripe } from '@/lib/stripe'
+import {
+  invalidateUserSubscriptionCache,
+  stripe,
+} from '@/lib/stripe'
 import { headers } from 'next/headers'
 import type Stripe from 'stripe'
 
 async function updateUserSubscriptionFromStripe(
   subscription: Stripe.Subscription
 ) {
-  return db.user.update({
+  const updated = await db.user.update({
     where: {
       stripeSubscriptionId: subscription.id,
     },
@@ -18,12 +21,18 @@ async function updateUserSubscriptionFromStripe(
       stripeCustomerId: subscription.customer as string,
     },
   })
+  invalidateUserSubscriptionCache(updated.id)
+  return updated
 }
 
 async function clearUserSubscription(
   subscriptionId: string
 ) {
-  return db.user.update({
+  const user = await db.user.findFirst({
+    where: { stripeSubscriptionId: subscriptionId },
+    select: { id: true },
+  })
+  const updated = await db.user.update({
     where: {
       stripeSubscriptionId: subscriptionId,
     },
@@ -33,6 +42,8 @@ async function clearUserSubscription(
       stripeCurrentPeriodEnd: null,
     },
   })
+  if (user) invalidateUserSubscriptionCache(user.id)
+  return updated
 }
 
 export async function POST(request: Request) {
@@ -67,9 +78,11 @@ export async function POST(request: Request) {
       session.subscription as string
     )
 
+    const userId = session.metadata.userId
+
     await db.user.update({
       where: {
-        id: session.metadata.userId,
+        id: userId,
       },
       data: {
         stripeSubscriptionId: subscription.id,
@@ -80,6 +93,8 @@ export async function POST(request: Request) {
         ),
       },
     })
+
+    invalidateUserSubscriptionCache(userId)
   }
 
   if (event.type === 'invoice.payment_succeeded') {
