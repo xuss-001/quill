@@ -31,6 +31,7 @@ const ChatInput = ({ isDisabled }: ChatInputProps) => {
                 autoFocus
                 onChange={handleInputChange}
                 value={message}
+                disabled={isLoading || isDisabled}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault()

@@ -118,9 +118,8 @@ export const ChatContextProvider = ({
       }
     },
     onSuccess: async (stream) => {
-      setIsLoading(false)
-
       if (!stream) {
+        setIsLoading(false)
         return toast({
           title: 'There was a problem sending this message',
           description:
@@ -133,7 +132,6 @@ export const ChatContextProvider = ({
       const decoder = new TextDecoder()
       let done = false
 
-      // accumulated response
       let accResponse = ''
 
       while (!done) {
@@ -144,7 +142,6 @@ export const ChatContextProvider = ({
 
         accResponse += chunkValue
 
-        // append chunk to the actual message
         utils.getFileMessages.setInfiniteData(
           { fileId, limit: INFINITE_QUERY_LIMIT },
           (old) => {
@@ -198,6 +195,8 @@ export const ChatContextProvider = ({
           }
         )
       }
+
+      setIsLoading(false)
     },
 
     onError: (_, __, context) => {
