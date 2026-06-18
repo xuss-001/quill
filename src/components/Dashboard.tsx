@@ -31,13 +31,25 @@ const Dashboard = ({subscriptionPlan}: PageProps) => {
 
   const { mutate: deleteFile } =
     trpc.deleteFile.useMutation({
-      onSuccess: () => {
-        utils.getUserFiles.invalidate()
-      },
-      onMutate({ id }) {
+      onMutate: async ({ id }) => {
         setCurrentlyDeletingFile(id)
+
+        await utils.getUserFiles.cancel()
+
+        const previousFiles = utils.getUserFiles.getData()
+
+        utils.getUserFiles.setData(undefined, (old) =>
+          old ? old.filter((file) => file.id !== id) : old
+        )
+
+        return { previousFiles }
       },
-      onSettled() {
+      onError: (err, { id }, context) => {
+        if (context?.previousFiles) {
+          utils.getUserFiles.setData(undefined, context.previousFiles)
+        }
+      },
+      onSettled: () => {
         setCurrentlyDeletingFile(null)
       },
     })
