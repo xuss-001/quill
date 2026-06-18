@@ -1,6 +1,7 @@
 import {
   ReactNode,
   createContext,
+  useEffect,
   useRef,
   useState,
 } from 'react'
@@ -42,6 +43,22 @@ export const ChatContextProvider = ({
   const { toast } = useToast()
 
   const backupMessage = useRef('')
+  const isMounted = useRef(true)
+  const abortControllerRef = useRef<AbortController | null>(null)
+  const streamReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null)
+
+  useEffect(() => {
+    isMounted.current = true
+
+    return () => {
+      isMounted.current = false
+
+      streamReaderRef.current?.cancel().catch(() => {})
+      abortControllerRef.current?.abort()
+
+      setIsLoading(false)
+    }
+  }, [])
 
   const { mutate: sendMessage } = useMutation({
     mutationFn: async ({
@@ -49,12 +66,16 @@ export const ChatContextProvider = ({
     }: {
       message: string
     }) => {
+      const controller = new AbortController()
+      abortControllerRef.current = controller
+
       const response = await fetch('/api/message', {
         method: 'POST',
         body: JSON.stringify({
           fileId,
           message,
         }),
+        signal: controller.signal,
       })
 
       if (!response.ok) {
@@ -67,14 +88,11 @@ export const ChatContextProvider = ({
       backupMessage.current = message
       setMessage('')
 
-      // step 1
       await utils.getFileMessages.cancel()
 
-      // step 2
       const previousMessages =
         utils.getFileMessages.getInfiniteData()
 
-      // step 3
       utils.getFileMessages.setInfiniteData(
         { fileId, limit: INFINITE_QUERY_LIMIT },
         (old) => {
@@ -119,87 +137,115 @@ export const ChatContextProvider = ({
     },
     onSuccess: async (stream) => {
       if (!stream) {
-        setIsLoading(false)
-        return toast({
-          title: 'There was a problem sending this message',
-          description:
-            'Please refresh this page and try again',
-          variant: 'destructive',
-        })
+        if (isMounted.current) {
+          setIsLoading(false)
+          toast({
+            title: 'There was a problem sending this message',
+            description:
+              'Please refresh this page and try again',
+            variant: 'destructive',
+          })
+        }
+        return
       }
 
       const reader = stream.getReader()
+      streamReaderRef.current = reader
       const decoder = new TextDecoder()
       let done = false
 
       let accResponse = ''
 
-      while (!done) {
-        const { value, done: doneReading } =
-          await reader.read()
-        done = doneReading
-        const chunkValue = decoder.decode(value)
+      try {
+        while (!done) {
+          const { value, done: doneReading } =
+            await reader.read()
 
-        accResponse += chunkValue
-
-        utils.getFileMessages.setInfiniteData(
-          { fileId, limit: INFINITE_QUERY_LIMIT },
-          (old) => {
-            if (!old) return { pages: [], pageParams: [] }
-
-            let isAiResponseCreated = old.pages.some(
-              (page) =>
-                page.messages.some(
-                  (message) => message.id === 'ai-response'
-                )
-            )
-
-            let updatedPages = old.pages.map((page) => {
-              if (page === old.pages[0]) {
-                let updatedMessages
-
-                if (!isAiResponseCreated) {
-                  updatedMessages = [
-                    {
-                      createdAt: new Date().toISOString(),
-                      id: 'ai-response',
-                      text: accResponse,
-                      isUserMessage: false,
-                    },
-                    ...page.messages,
-                  ]
-                } else {
-                  updatedMessages = page.messages.map(
-                    (message) => {
-                      if (message.id === 'ai-response') {
-                        return {
-                          ...message,
-                          text: accResponse,
-                        }
-                      }
-                      return message
-                    }
-                  )
-                }
-
-                return {
-                  ...page,
-                  messages: updatedMessages,
-                }
-              }
-
-              return page
-            })
-
-            return { ...old, pages: updatedPages }
+          if (!isMounted.current) {
+            await reader.cancel().catch(() => {})
+            return
           }
-        )
-      }
 
-      setIsLoading(false)
+          done = doneReading
+          const chunkValue = decoder.decode(value)
+
+          accResponse += chunkValue
+
+          utils.getFileMessages.setInfiniteData(
+            { fileId, limit: INFINITE_QUERY_LIMIT },
+            (old) => {
+              if (!old) return { pages: [], pageParams: [] }
+
+              let isAiResponseCreated = old.pages.some(
+                (page) =>
+                  page.messages.some(
+                    (message) => message.id === 'ai-response'
+                  )
+              )
+
+              let updatedPages = old.pages.map((page) => {
+                if (page === old.pages[0]) {
+                  let updatedMessages
+
+                  if (!isAiResponseCreated) {
+                    updatedMessages = [
+                      {
+                        createdAt: new Date().toISOString(),
+                        id: 'ai-response',
+                        text: accResponse,
+                        isUserMessage: false,
+                      },
+                      ...page.messages,
+                    ]
+                  } else {
+                    updatedMessages = page.messages.map(
+                      (message) => {
+                        if (message.id === 'ai-response') {
+                          return {
+                            ...message,
+                            text: accResponse,
+                          }
+                        }
+                        return message
+                      }
+                    )
+                  }
+
+                  return {
+                    ...page,
+                    messages: updatedMessages,
+                  }
+                }
+
+                return page
+              })
+
+              return { ...old, pages: updatedPages }
+            }
+          )
+        }
+      } catch (error) {
+        if (!isMounted.current) return
+
+        if ((error as Error).name === 'AbortError') {
+          return
+        }
+        throw error
+      } finally {
+        streamReaderRef.current = null
+        if (isMounted.current) {
+          setIsLoading(false)
+        }
+      }
     },
 
     onError: (_, __, context) => {
+      if (!isMounted.current) return
+
+      if ((_ as Error).name === 'AbortError') {
+        return
+      }
+
       setMessage(backupMessage.current)
       utils.getFileMessages.setData(
         { fileId },
@@ -207,6 +253,8 @@ export const ChatContextProvider = ({
       )
     },
     onSettled: async () => {
+      if (!isMounted.current) return
+
       setIsLoading(false)
 
       await utils.getFileMessages.invalidate({ fileId })
@@ -219,7 +267,10 @@ export const ChatContextProvider = ({
     setMessage(e.target.value)
   }
 
-  const addMessage = () => sendMessage({ message })
+  const addMessage = () => {
+    if (isLoading) return
+    sendMessage({ message })
+  }
 
   return (
     <ChatContext.Provider
