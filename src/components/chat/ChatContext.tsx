@@ -31,6 +31,19 @@ interface Props {
   children: ReactNode
 }
 
+type InfiniteData = {
+  pages: Array<{
+    messages: Array<{
+      createdAt: string
+      id: string
+      text: string
+      isUserMessage: boolean
+    }>
+    nextCursor?: string | null
+  }>
+  pageParams: Array<string | undefined>
+}
+
 export const ChatContextProvider = ({
   fileId,
   children,
@@ -90,8 +103,10 @@ export const ChatContextProvider = ({
 
       await utils.getFileMessages.cancel()
 
-      const previousMessages =
-        utils.getFileMessages.getInfiniteData()
+      const previousData =
+        utils.getFileMessages.getInfiniteData() as
+          | InfiniteData
+          | undefined
 
       utils.getFileMessages.setInfiniteData(
         { fileId, limit: INFINITE_QUERY_LIMIT },
@@ -128,12 +143,7 @@ export const ChatContextProvider = ({
 
       setIsLoading(true)
 
-      return {
-        previousMessages:
-          previousMessages?.pages.flatMap(
-            (page) => page.messages
-          ) ?? [],
-      }
+      return { previousData }
     },
     onSuccess: async (stream) => {
       if (!stream) {
@@ -174,7 +184,8 @@ export const ChatContextProvider = ({
           utils.getFileMessages.setInfiniteData(
             { fileId, limit: INFINITE_QUERY_LIMIT },
             (old) => {
-              if (!old) return { pages: [], pageParams: [] }
+              if (!old)
+                return { pages: [], pageParams: [] }
 
               let isAiResponseCreated = old.pages.some(
                 (page) =>
@@ -224,18 +235,22 @@ export const ChatContextProvider = ({
             }
           )
         }
+
+        if (isMounted.current) {
+          setIsLoading(false)
+          await utils.getFileMessages.invalidate({ fileId })
+        }
       } catch (error) {
         if (!isMounted.current) return
 
         if ((error as Error).name === 'AbortError') {
           return
         }
+
+        setIsLoading(false)
         throw error
       } finally {
         streamReaderRef.current = null
-        if (isMounted.current) {
-          setIsLoading(false)
-        }
       }
     },
 
@@ -247,17 +262,21 @@ export const ChatContextProvider = ({
       }
 
       setMessage(backupMessage.current)
-      utils.getFileMessages.setData(
-        { fileId },
-        { messages: context?.previousMessages ?? [] }
-      )
-    },
-    onSettled: async () => {
-      if (!isMounted.current) return
+
+      if (context?.previousData) {
+        utils.getFileMessages.setInfiniteData(
+          { fileId, limit: INFINITE_QUERY_LIMIT },
+          context.previousData
+        )
+      }
 
       setIsLoading(false)
 
-      await utils.getFileMessages.invalidate({ fileId })
+      toast({
+        title: 'Failed to send message',
+        description: 'Please try again',
+        variant: 'destructive',
+      })
     },
   })
 
