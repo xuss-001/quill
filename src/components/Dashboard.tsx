@@ -95,12 +95,15 @@ const Dashboard = ({subscriptionPlan}: PageProps) => {
                   </div>
 
                   <Button
-                    onClick={() =>
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      e.preventDefault()
                       deleteFile({ id: file.id })
-                    }
+                    }}
                     size='sm'
                     className='w-full'
-                    variant='destructive'>
+                    variant='destructive'
+                    type='button'>
                     {currentlyDeletingFile === file.id ? (
                       <Loader2 className='h-4 w-4 animate-spin' />
                     ) : (
