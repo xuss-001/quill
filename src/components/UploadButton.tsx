@@ -67,33 +67,49 @@ const UploadDropzone = ({
 
         const progressInterval = startSimulatedProgress()
 
-        // handle file uploading
-        const res = await startUpload(acceptedFile)
+        const handleError = () => {
+          clearInterval(progressInterval)
+          setIsUploading(false)
+          setUploadProgress(0)
+        }
 
-        if (!res) {
+        try {
+          const res = await startUpload(acceptedFile)
+
+          if (!res) {
+            handleError()
+            return toast({
+              title: 'Something went wrong',
+              description: 'Please try again later',
+              variant: 'destructive',
+            })
+          }
+
+          const [fileResponse] = res
+
+          const key = fileResponse?.key
+
+          if (!key) {
+            handleError()
+            return toast({
+              title: 'Something went wrong',
+              description: 'Please try again later',
+              variant: 'destructive',
+            })
+          }
+
+          clearInterval(progressInterval)
+          setUploadProgress(100)
+
+          startPolling({ key })
+        } catch (err) {
+          handleError()
           return toast({
-            title: 'Something went wrong',
+            title: 'Upload failed',
             description: 'Please try again later',
             variant: 'destructive',
           })
         }
-
-        const [fileResponse] = res
-
-        const key = fileResponse?.key
-
-        if (!key) {
-          return toast({
-            title: 'Something went wrong',
-            description: 'Please try again later',
-            variant: 'destructive',
-          })
-        }
-
-        clearInterval(progressInterval)
-        setUploadProgress(100)
-
-        startPolling({ key })
       }}>
       {({ getRootProps, getInputProps, acceptedFiles }) => (
         <div
