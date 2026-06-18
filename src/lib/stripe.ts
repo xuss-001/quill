@@ -9,6 +9,7 @@ export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY ?? '', {
 })
 
 const CACHE_TTL_MS = 5 * 60 * 1000
+const GRACE_PERIOD_MS = 86_400_000
 type SubscriptionPlanResult = Awaited<
   ReturnType<typeof getUserSubscriptionPlan>
 >
@@ -24,6 +25,18 @@ export function invalidateUserSubscriptionCache(userId: string) {
 
 export function clearAllSubscriptionCache() {
   subscriptionCache.clear()
+}
+
+export function checkIsSubscribed(
+  stripePriceId: string | null | undefined,
+  stripeCurrentPeriodEnd: Date | null | undefined,
+  now: number = Date.now()
+): boolean {
+  return Boolean(
+    stripePriceId &&
+      stripeCurrentPeriodEnd &&
+      stripeCurrentPeriodEnd.getTime() + GRACE_PERIOD_MS > now
+  )
 }
 
 function buildFallbackProPlan() {
@@ -85,10 +98,10 @@ export async function getUserSubscriptionPlan() {
     return result
   }
 
-  let isSubscribed = Boolean(
-    dbUser.stripePriceId &&
-      dbUser.stripeCurrentPeriodEnd &&
-      dbUser.stripeCurrentPeriodEnd.getTime() + 86_400_000 > now
+  let isSubscribed = checkIsSubscribed(
+    dbUser.stripePriceId,
+    dbUser.stripeCurrentPeriodEnd,
+    now
   )
 
   let isCanceled = false
@@ -109,8 +122,11 @@ export async function getUserSubscriptionPlan() {
 
       const status = stripePlan.status
       const isStripeActive = status === 'active' || status === 'trialing'
-      const isGracePeriodValid =
-        freshPeriodEnd.getTime() + 86_400_000 > now
+      const isGracePeriodValid = checkIsSubscribed(
+        freshPriceId,
+        freshPeriodEnd,
+        now
+      )
       isSubscribed = isStripeActive && isGracePeriodValid
 
       if (

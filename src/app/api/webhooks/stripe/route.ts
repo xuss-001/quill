@@ -102,7 +102,12 @@ export async function POST(request: Request) {
       )
       try {
         await updateUserSubscriptionFromStripe(subscription)
-      } catch (e) {}
+      } catch (e) {
+        console.error(
+          `[stripe-webhook] Failed to handle ${event.type}:`,
+          e instanceof Error ? e.message : e
+        )
+      }
     }
   }
 
@@ -111,7 +116,12 @@ export async function POST(request: Request) {
       .object as Stripe.Subscription
     try {
       await updateUserSubscriptionFromStripe(subscription)
-    } catch (e) {}
+    } catch (e) {
+      console.error(
+        `[stripe-webhook] Failed to handle ${event.type}:`,
+        e instanceof Error ? e.message : e
+      )
+    }
   }
 
   if (event.type === 'customer.subscription.deleted') {
@@ -119,7 +129,12 @@ export async function POST(request: Request) {
       .object as Stripe.Subscription
     try {
       await clearUserSubscription(subscription.id)
-    } catch (e) {}
+    } catch (e) {
+      console.error(
+        `[stripe-webhook] Failed to handle ${event.type}:`,
+        e instanceof Error ? e.message : e
+      )
+    }
   }
 
   return new Response(null, { status: 200 })
