@@ -26,6 +26,7 @@ const UploadDropzone = ({
   const router = useRouter()
   const isMounted = useRef(true)
   const shouldRedirect = useRef(false)
+  const pollingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
   const [isUploading, setIsUploading] =
     useState<boolean>(false)
@@ -40,6 +41,10 @@ const UploadDropzone = ({
   const { mutate: startPolling, reset: resetPolling } = trpc.getFile.useMutation(
     {
       onSuccess: (file) => {
+        if (pollingTimeoutRef.current) {
+          clearTimeout(pollingTimeoutRef.current)
+          pollingTimeoutRef.current = null
+        }
         if (isMounted.current && shouldRedirect.current && isOpen) {
           router.push(`/dashboard/${file.id}`)
         }
@@ -54,6 +59,10 @@ const UploadDropzone = ({
     return () => {
       isMounted.current = false
       shouldRedirect.current = false
+      if (pollingTimeoutRef.current) {
+        clearTimeout(pollingTimeoutRef.current)
+        pollingTimeoutRef.current = null
+      }
       resetPolling()
     }
   }, [resetPolling])
@@ -61,6 +70,10 @@ const UploadDropzone = ({
   useEffect(() => {
     if (!isOpen) {
       shouldRedirect.current = false
+      if (pollingTimeoutRef.current) {
+        clearTimeout(pollingTimeoutRef.current)
+        pollingTimeoutRef.current = null
+      }
       resetPolling()
       setIsUploading(false)
       setUploadProgress(0)
@@ -93,6 +106,12 @@ const UploadDropzone = ({
 
         const handleError = () => {
           clearInterval(progressInterval)
+          if (pollingTimeoutRef.current) {
+            clearTimeout(pollingTimeoutRef.current)
+            pollingTimeoutRef.current = null
+          }
+          shouldRedirect.current = false
+          resetPolling()
           setIsUploading(false)
           setUploadProgress(0)
         }
@@ -126,6 +145,16 @@ const UploadDropzone = ({
           setUploadProgress(100)
 
           shouldRedirect.current = true
+
+          pollingTimeoutRef.current = setTimeout(() => {
+            handleError()
+            toast({
+              title: 'Upload timed out',
+              description: 'Please try again later',
+              variant: 'destructive',
+            })
+          }, 30000)
+
           startPolling({ key })
         } catch (err) {
           handleError()
