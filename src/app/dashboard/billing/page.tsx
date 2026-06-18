@@ -2,7 +2,7 @@ import BillingForm from "@/components/BillingForm"
 import { getUserSubscriptionPlan } from "@/lib/stripe"
 
 const Page = async () => {
-    const subscriptionPlan = await getUserSubscriptionPlan()
+    const subscriptionPlan = await getUserSubscriptionPlan({ sync: true })
 
     return <BillingForm subscriptionPlan={subscriptionPlan} /> 
 }
