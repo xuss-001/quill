@@ -3,6 +3,38 @@ import { stripe } from '@/lib/stripe'
 import { headers } from 'next/headers'
 import type Stripe from 'stripe'
 
+async function updateUserSubscriptionFromStripe(
+  subscription: Stripe.Subscription
+) {
+  return db.user.update({
+    where: {
+      stripeSubscriptionId: subscription.id,
+    },
+    data: {
+      stripePriceId: subscription.items.data[0]?.price.id,
+      stripeCurrentPeriodEnd: new Date(
+        subscription.current_period_end * 1000
+      ),
+      stripeCustomerId: subscription.customer as string,
+    },
+  })
+}
+
+async function clearUserSubscription(
+  subscriptionId: string
+) {
+  return db.user.update({
+    where: {
+      stripeSubscriptionId: subscriptionId,
+    },
+    data: {
+      stripeSubscriptionId: null,
+      stripePriceId: null,
+      stripeCurrentPeriodEnd: null,
+    },
+  })
+}
+
 export async function POST(request: Request) {
   const body = await request.text()
   const signature = headers().get('Stripe-Signature') ?? ''
@@ -24,20 +56,16 @@ export async function POST(request: Request) {
     )
   }
 
-  const session = event.data
-    .object as Stripe.Checkout.Session
-
-  if (!session?.metadata?.userId) {
-    return new Response(null, {
-      status: 200,
-    })
-  }
-
   if (event.type === 'checkout.session.completed') {
-    const subscription =
-      await stripe.subscriptions.retrieve(
-        session.subscription as string
-      )
+    const session = event.data.object as Stripe.Checkout.Session
+
+    if (!session?.metadata?.userId) {
+      return new Response(null, { status: 200 })
+    }
+
+    const subscription = await stripe.subscriptions.retrieve(
+      session.subscription as string
+    )
 
     await db.user.update({
       where: {
@@ -55,23 +83,32 @@ export async function POST(request: Request) {
   }
 
   if (event.type === 'invoice.payment_succeeded') {
-    // Retrieve the subscription details from Stripe.
-    const subscription =
-      await stripe.subscriptions.retrieve(
-        session.subscription as string
-      )
+    const invoice = event.data.object as Stripe.Invoice
 
-    await db.user.update({
-      where: {
-        stripeSubscriptionId: subscription.id,
-      },
-      data: {
-        stripePriceId: subscription.items.data[0]?.price.id,
-        stripeCurrentPeriodEnd: new Date(
-          subscription.current_period_end * 1000
-        ),
-      },
-    })
+    if (invoice.subscription) {
+      const subscription = await stripe.subscriptions.retrieve(
+        invoice.subscription as string
+      )
+      try {
+        await updateUserSubscriptionFromStripe(subscription)
+      } catch (e) {}
+    }
+  }
+
+  if (event.type === 'customer.subscription.updated') {
+    const subscription = event.data
+      .object as Stripe.Subscription
+    try {
+      await updateUserSubscriptionFromStripe(subscription)
+    } catch (e) {}
+  }
+
+  if (event.type === 'customer.subscription.deleted') {
+    const subscription = event.data
+      .object as Stripe.Subscription
+    try {
+      await clearUserSubscription(subscription.id)
+    } catch (e) {}
   }
 
   return new Response(null, { status: 200 })
