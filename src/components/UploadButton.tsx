@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -18,10 +18,14 @@ import { useRouter } from 'next/navigation'
 
 const UploadDropzone = ({
   isSubscribed,
+  isOpen,
 }: {
   isSubscribed: boolean
+  isOpen: boolean
 }) => {
   const router = useRouter()
+  const isMounted = useRef(true)
+  const shouldRedirect = useRef(false)
 
   const [isUploading, setIsUploading] =
     useState<boolean>(false)
@@ -33,15 +37,35 @@ const UploadDropzone = ({
     isSubscribed ? 'proPlanUploader' : 'freePlanUploader'
   )
 
-  const { mutate: startPolling } = trpc.getFile.useMutation(
+  const { mutate: startPolling, reset: resetPolling } = trpc.getFile.useMutation(
     {
       onSuccess: (file) => {
-        router.push(`/dashboard/${file.id}`)
+        if (isMounted.current && shouldRedirect.current && isOpen) {
+          router.push(`/dashboard/${file.id}`)
+        }
       },
       retry: true,
       retryDelay: 500,
     }
   )
+
+  useEffect(() => {
+    isMounted.current = true
+    return () => {
+      isMounted.current = false
+      shouldRedirect.current = false
+      resetPolling()
+    }
+  }, [resetPolling])
+
+  useEffect(() => {
+    if (!isOpen) {
+      shouldRedirect.current = false
+      resetPolling()
+      setIsUploading(false)
+      setUploadProgress(0)
+    }
+  }, [isOpen, resetPolling])
 
   const startSimulatedProgress = () => {
     setUploadProgress(0)
@@ -101,6 +125,7 @@ const UploadDropzone = ({
           clearInterval(progressInterval)
           setUploadProgress(100)
 
+          shouldRedirect.current = true
           startPolling({ key })
         } catch (err) {
           handleError()
@@ -199,7 +224,7 @@ const UploadButton = ({
       </DialogTrigger>
 
       <DialogContent>
-        <UploadDropzone isSubscribed={isSubscribed} />
+        <UploadDropzone isSubscribed={isSubscribed} isOpen={isOpen} />
       </DialogContent>
     </Dialog>
   )
